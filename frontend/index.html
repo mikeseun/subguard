@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SubGuard — Virtual Card Manager</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">SG</div>
+        <div>
+          <h1>SubGuard</h1>
+          <p class="subtitle">Dedicated virtual card manager for subscriptions</p>
+        </div>
+      </div>
+      <span id="modeBadge" class="mode-badge">Mock Data Mode</span>
+    </div>
+  </header>
+
+  <main class="container main-grid">
+    <!-- Summary Stats -->
+    <section class="summary-grid" aria-label="Virtual card summary">
+      <div class="stat-card">
+        <p class="stat-label">Active virtual cards</p>
+        <p id="activeCount" class="stat-value text-teal">0</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Frozen virtual cards</p>
+        <p id="frozenCount" class="stat-value text-slate">0</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Total monthly subscriptions</p>
+        <p id="monthlyTotal" class="stat-value">$0.00</p>
+      </div>
+    </section>
+
+    <!-- Primary Content Area -->
+    <div class="content-grid">
+      <!-- Left Column: Virtual Cards List + Create Form -->
+      <div class="left-column">
+        <!-- Create Virtual Card Form -->
+        <section class="panel" aria-labelledby="create-heading">
+          <h2 id="create-heading">Create Virtual Card</h2>
+          <p class="panel-desc">Assign a new dedicated virtual card to a recurring subscription.</p>
+          <form id="createCardForm" class="card-form">
+            <div class="form-group">
+              <label for="subName">Subscription Name</label>
+              <input
+                type="text"
+                id="subName"
+                placeholder="e.g., Spotify Premium"
+                required
+              />
+            </div>
+            <div class="form-group">
+              <label for="subAmount">Estimated Monthly Amount ($)</label>
+              <input
+                type="number"
+                id="subAmount"
+                min="0.01"
+                step="0.01"
+                placeholder="e.g., 10.99"
+                required
+              />
+            </div>
+            <button type="submit" class="btn btn-primary">
+              Create Virtual Card
+            </button>
+          </form>
+        </section>
+
+        <!-- Virtual Cards List -->
+        <section class="panel" aria-labelledby="cards-heading">
+          <div class="section-header">
+            <h2 id="cards-heading">Your Virtual Cards</h2>
+            <span id="totalCardsBadge" class="count-pill">0 virtual cards</span>
+          </div>
+          <div id="virtualCardsList" class="cards-list">
+            <!-- Rendered by app.js -->
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Activity Feed -->
+      <aside class="right-column">
+        <section class="panel" aria-labelledby="activity-heading">
+                    <div class="section-header">
+            <h2 id="activity-heading">Activity Feed</h2>
+            <div class="activity-controls">
+              <label for="chargeCardSelect" class="sr-only">Choose virtual card</label>
+              <select id="chargeCardSelect" class="charge-select">
+                <!-- Populated by app.js -->
+              </select>
+              <button id="simulateChargeBtn" type="button" class="btn btn-secondary">
+                Simulate Test Charge
+              </button>
+            </div>
+          </div>
+          <p class="panel-desc">Recent test charges across your virtual cards.</p>
+          <ul id="activityFeed" class="activity-list">
+            <!-- Rendered by app.js -->
+          </ul>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="container footer">
+    <p>SubGuard Prototype — Vibed Hackathon (Frontend Mock UI)</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
