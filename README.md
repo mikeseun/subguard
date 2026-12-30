@@ -4,10 +4,20 @@ One virtual card per subscription. Freeze the card and the next charge is declin
 Free-trial cards freeze themselves after the first charge.
 Built on the Vibed Cards API. **Sandbox only: no real money.**
 
+## Demo
+
+**Live:** https://subguard-t6fe.onrender.com/ (browser demo with made-up data, no login; the first load may take a minute)
+
+The recording below uses Vibed's sandbox: a free-trial card is created, approves one charge,
+freezes, declines the next, then gets a simulated USDC top-up.
+
+![SubGuard demo](demo.gif)
+
 ## Pay with Solana
 
 Each card has a **Pay with Solana** button. It creates a Vibed USDC checkout to top up that card.
-In the sandbox, **Simulate payment** completes it without real funds.
+In the sandbox, **Simulate payment** completes it without real funds. The sandbox did not give a
+checkout link in our test.
 
 ## Run it
 
