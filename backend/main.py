@@ -147,6 +147,28 @@ async def test_charge(card_id: str) -> dict[str, Any]:
     })
 
 
+@app.post("/api/cards/{card_id}/pay-solana", dependencies=[Depends(require_token)])
+async def pay_solana(card_id: str) -> dict[str, Any]:
+    """Make a Vibed checkout that tops up this card with USDC on Solana."""
+    card = await get_card(card_id)
+    ref = str(card.get("client_ref") or "")
+    cents = ref.removeprefix(REF)
+    if not ref.startswith(REF) or not cents.isdigit():
+        raise HTTPException(404, "Not a SubGuard card")
+    data = await vibed("POST", "/payments", {
+        "type": "topup", "card_id": safe_id(card_id),
+        "amount_usd": max(int(cents) / 100, 10), "client_ref": ref,
+    })
+    payment = data.get("payment", data)
+    return {k: payment.get(k) for k in ("id", "pay_amount", "checkout_url")}
+
+
+@app.post("/api/payments/{payment_id}/simulate", dependencies=[Depends(require_token)])
+async def simulate_payment(payment_id: str) -> dict[str, Any]:
+    # Sandbox only: vibed() refuses any key that is not vbd_test_.
+    return await vibed("POST", f"/sandbox/payments/{safe_id(payment_id)}/pay")
+
+
 @app.post("/webhooks/vibed")
 async def webhook(request: Request, x_vibed_signature: str | None = Header(default=None)) -> dict[str, Any]:
     if not VIBED_WEBHOOK_SECRET:
