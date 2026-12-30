@@ -21,6 +21,6 @@ Open http://127.0.0.1:8000 and enter your access code.
 ## Limits
 
 - One shared access code, no user accounts.
-- In the sandbox the app chooses the test charge's outcome (declined when frozen).
-  This shows the flow; it does not prove the card network declined it.
+- Test charges are always sent as "approved". In our test on 30 Dec 2026, Vibed's sandbox
+  still declined the charge on a frozen card. This has not been tried with real money.
 - No "close card" button: the API has no close endpoint.
