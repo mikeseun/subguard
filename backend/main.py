@@ -140,12 +140,10 @@ async def test_charge(card_id: str) -> dict[str, Any]:
     ref = str(card.get("client_ref") or "")
     cents = ref.removeprefix(REF)
     amount = int(cents) / 100 if ref.startswith(REF) and cents.isdigit() else 10
-    # The sandbox takes the outcome from the caller: a frozen card is sent as declined.
-    # FROZEN_TEST=1 always asks for "approved", to see whether Vibed itself declines a frozen card.
-    frozen_test = os.getenv("FROZEN_TEST") == "1"
+    # Always ask for "approved": Vibed itself declines the charge if the card is frozen.
     return await vibed("POST", f"/sandbox/cards/{safe_id(card_id)}/transactions", {
         "amount_usd": amount, "merchant": (card.get("name") or "TEST").upper(),
-        "outcome": "declined" if is_frozen(card) and not frozen_test else "approved",
+        "outcome": "approved",
     })
 
 
