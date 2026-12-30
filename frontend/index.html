@@ -1,128 +1,77 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SubGuard — Virtual Card Manager</title>
-  <link rel="stylesheet" href="styles.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f26">
+  <title>SubGuard: freeze any subscription</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <div class="brand">
-        <div class="brand-logo" aria-hidden="true">SG</div>
-        <div>
-          <h1>SubGuard</h1>
-          <p class="subtitle">Dedicated virtual card manager for subscriptions</p>
-        </div>
+  <header class="hero">
+    <nav class="wrap nav">
+      <span class="brand"><i aria-hidden="true"></i>SubGuard</span>
+      <span id="modeBadge" class="pill" hidden>Demo data</span>
+    </nav>
+    <div class="wrap hero-grid">
+      <div>
+        <h1>Freeze the card. Stop the charge.</h1>
+        <p>Give each subscription its own virtual card, and switch it off in one tap.</p>
+        <dl class="stats">
+          <div><dt>Active</dt><dd id="activeCount">0</dd></div>
+          <div><dt>Frozen</dt><dd id="frozenCount">0</dd></div>
+          <div><dt>Per month</dt><dd id="monthlyTotal">$0.00</dd></div>
+        </dl>
       </div>
-      <span id="modeBadge" class="mode-badge">Mock Data Mode</span>
+      <div class="showcase" aria-hidden="true">
+        <div class="vcard c1 back"></div>
+        <div class="vcard c0 front"><span class="v-name">Your subscription</span><span class="v-chip"></span><span class="v-num">•••• •••• •••• 2027</span><span class="frost"></span></div>
+      </div>
     </div>
   </header>
 
-  <main class="container main-grid">
-    <!-- Loading & Error Banners -->
-    <div id="loadingBanner" class="status-banner banner-loading" role="status" aria-live="polite" hidden>
-      <span class="spinner" aria-hidden="true"></span>
-      <span id="loadingMessage">Loading...</span>
-    </div>
-    <div id="errorBanner" class="status-banner banner-error" role="alert" hidden>
-      <span id="errorMessage"></span>
-      <button id="dismissErrorBtn" type="button" class="banner-close" aria-label="Dismiss error">&times;</button>
-    </div>
-    
-    <!-- Summary Stats -->
-    <section class="summary-grid" aria-label="Virtual card summary">
-      <div class="stat-card">
-        <p class="stat-label">Active virtual cards</p>
-        <p id="activeCount" class="stat-value text-teal">0</p>
-      </div>
-      <div class="stat-card">
-        <p class="stat-label">Frozen virtual cards</p>
-        <p id="frozenCount" class="stat-value text-slate">0</p>
-      </div>
-      <div class="stat-card">
-        <p class="stat-label">Total monthly subscriptions</p>
-        <p id="monthlyTotal" class="stat-value">$0.00</p>
-      </div>
+  <main class="wrap layout">
+    <section class="cards-area" aria-labelledby="cards-heading">
+      <div class="head"><h2 id="cards-heading">Your cards</h2><span id="totalCardsBadge" class="muted"></span></div>
+      <div id="virtualCardsList" class="deck"></div>
     </section>
 
-    <!-- Primary Content Area -->
-    <div class="content-grid">
-      <!-- Left Column: Virtual Cards List + Create Form -->
-      <div class="left-column">
-        <!-- Create Virtual Card Form -->
-        <section class="panel" aria-labelledby="create-heading">
-          <h2 id="create-heading">Create Virtual Card</h2>
-          <p class="panel-desc">Assign a new dedicated virtual card to a recurring subscription.</p>
-          <form id="createCardForm" class="card-form">
-            <div class="form-group">
-              <label for="subName">Subscription Name</label>
-              <input
-                type="text"
-                id="subName"
-                placeholder="e.g., Spotify Premium"
-                required
-              />
-            </div>
-            <div class="form-group">
-              <label for="subAmount">Estimated Monthly Amount ($)</label>
-              <input
-                type="number"
-                id="subAmount"
-                min="0.01"
-                max="500"
-                step="0.01"
-                placeholder="e.g., 10.99"
-                required
-              />
-            </div>
-            <button type="submit" class="btn btn-primary">
-              Create Virtual Card
-            </button>
-          </form>
-        </section>
-
-        <!-- Virtual Cards List -->
-        <section class="panel" aria-labelledby="cards-heading">
-          <div class="section-header">
-            <h2 id="cards-heading">Your Virtual Cards</h2>
-            <span id="totalCardsBadge" class="count-pill">0 virtual cards</span>
-          </div>
-          <div id="virtualCardsList" class="cards-list">
-            <!-- Rendered by app.js -->
-          </div>
-        </section>
-      </div>
-
-      <!-- Right Column: Activity Feed -->
-      <aside class="right-column">
-        <section class="panel" aria-labelledby="activity-heading">
-                    <div class="section-header">
-            <h2 id="activity-heading">Activity Feed</h2>
-            <div class="activity-controls">
-              <label for="chargeCardSelect" class="sr-only">Choose virtual card</label>
-              <select id="chargeCardSelect" class="charge-select">
-                <!-- Populated by app.js -->
-              </select>
-              <button id="simulateChargeBtn" type="button" class="btn btn-secondary">
-                Simulate Test Charge
-              </button>
-            </div>
-          </div>
-          <p class="panel-desc">Recent test charges across your virtual cards.</p>
-          <ul id="activityFeed" class="activity-list">
-            <!-- Rendered by app.js -->
-          </ul>
-        </section>
-      </aside>
-    </div>
+    <aside>
+      <section class="panel">
+        <h2>Add a subscription</h2>
+        <form id="createCardForm">
+          <div class="chips" id="chips"></div>
+          <label for="subName">Name</label>
+          <input id="subName" required maxlength="50" placeholder="Spotify">
+          <label for="subAmount">Monthly price in dollars</label>
+          <input id="subAmount" type="number" inputmode="decimal" min="0.01" max="500" step="0.01" required placeholder="10.99">
+          <button class="btn primary" type="submit">Create card</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h2>Activity</h2>
+        <ul id="activityFeed" class="feed"></ul>
+      </section>
+    </aside>
   </main>
 
-  <footer class="container footer">
-    <p>SubGuard prototype for the Vibed Hackathon. Sandbox only, no real money.</p>
-  </footer>
+  <footer class="wrap">SubGuard prototype for the Vibed Hackathon. Sandbox only, no real money.</footer>
 
-  <script src="app.js"></script>
+  <div id="loadingBanner" class="toast" role="status" aria-live="polite" hidden><span class="spin"></span><span id="loadingMessage"></span></div>
+  <div id="errorBanner" class="toast error" role="alert" hidden><span id="errorMessage"></span><button id="dismissErrorBtn" type="button" aria-label="Dismiss">✕</button></div>
+
+  <div id="gate" class="gate" hidden>
+    <form id="gateForm">
+      <h2>Unlock SubGuard</h2>
+      <label for="gateCode">Access code</label>
+      <input id="gateCode" type="password" autocomplete="current-password" required>
+      <p id="gateError" role="alert"></p>
+      <button class="btn primary" type="submit">Unlock</button>
+      <a href="?mock">Try the demo without a code</a>
+    </form>
+  </div>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
