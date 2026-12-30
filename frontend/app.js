@@ -26,8 +26,10 @@ function mockApi(path, body) {
     });
     return {};
   }
+  if (path.startsWith("/api/payments/")) return {};
   const [, , , id, action] = path.split("/");
   const card = mock.cards.find((c) => c.id === id);
+  if (action === "pay-solana") return { id: "pay_demo", pay_amount: Math.max(card.monthly_amount, 10) };
   if (action === "test-charge") {
     mock.events.unshift({
       id: `tx_${Date.now()}`, card_name: card.name, amount_usd: -card.monthly_amount,
@@ -108,6 +110,7 @@ function drawCard(card) {
       act(card.frozen ? "Unfreezing..." : "Freezing...",
         () => api(`/api/cards/${encodeURIComponent(card.id)}/${card.frozen ? "unfreeze" : "freeze"}`, "POST"))),
     button("Test charge", "", () => testCharge(card)),
+    button("Pay with Solana", "", () => paySolana(card)),
   );
   slot.append(face, row, actions);
   return slot;
@@ -167,6 +170,37 @@ async function testCharge(card) {
   slot.querySelector(".vcard").append(stamp);
   navigator.vibrate?.(declined ? [60, 40, 60] : 30);
   setTimeout(() => { stamp.remove(); slot.classList.remove("declined", "approved"); }, 1900);
+}
+
+// ---------- pay with Solana (USDC) ----------
+async function paySolana(card) {
+  let payment;
+  const ok = await act("Creating your Solana checkout...", async () => {
+    payment = await api(`/api/cards/${encodeURIComponent(card.id)}/pay-solana`, "POST");
+  });
+  if (!ok || !payment) return;
+  const box = el("div", "gate");
+  const panel = el("form");
+  panel.onsubmit = (e) => e.preventDefault();
+  panel.append(el("h2", "", "Pay with Solana"),
+    el("p", "", `Top up ${card.name}${payment.pay_amount ? `: ${payment.pay_amount} USDC` : ""}. Sandbox, no real money.`));
+  if (String(payment.checkout_url || "").startsWith("https://")) {
+    const link = el("a", "", "Open Vibed checkout");
+    link.href = payment.checkout_url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    panel.append(link);
+  }
+  panel.append(
+    button("Simulate payment", "primary", async () => {
+      box.remove();
+      await act("Simulating the USDC payment...",
+        () => api(`/api/payments/${encodeURIComponent(payment.id)}/simulate`, "POST"));
+    }),
+    button("Close", "", () => box.remove()),
+  );
+  box.append(panel);
+  document.body.append(box);
 }
 
 // ---------- actions ----------
