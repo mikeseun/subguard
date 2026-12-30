@@ -1,620 +1,185 @@
-// ============================================================
-// CONFIGURATION
-// Flip USE_MOCK to false when connecting the real backend API.
-// ============================================================
-const USE_MOCK = true;
+// Served by the backend: real Vibed sandbox. Opened as a file, on GitHub Pages
+// or with ?mock: made-up data.
+const USE_MOCK =
+  location.protocol === "file:" ||
+  location.hostname.endsWith("github.io") ||
+  new URLSearchParams(location.search).has("mock");
 
-const API_BASE_URL =
-  window.SUBGUARD_API_BASE_URL ||
-  localStorage.getItem("SUBGUARD_API_BASE_URL") ||
-  "http://127.0.0.1:8000";
+const $ = (id) => document.getElementById(id);
+const money = (n) => `$${Number(n).toFixed(2)}`;
+let cards = [];
+let events = [];
+let busy = false;
 
-function getAuthHeaders() {
-  const token = localStorage.getItem("SUBGUARD_AUTH_TOKEN");
-  const headers = {
-    "Content-Type": "application/json",
-    Accept: "application/json",
-  };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+// ---------- made-up data for the mock demo ----------
+const mock = {
+  cards: [{ id: "vc_1", name: "Netflix", monthly_amount: 15, last4: "4821", frozen: false }],
+  events: [],
+};
+
+function mockApi(path, body) {
+  if (path === "/api/state") return structuredClone(mock);
+  if (path === "/api/cards") {
+    mock.cards.unshift({
+      id: `vc_${Date.now()}`, name: body.subscription_name, monthly_amount: body.monthly_amount,
+      last4: String(Math.floor(1000 + Math.random() * 9000)), frozen: false,
+    });
+    return {};
   }
-  return headers;
+  const [, , , id, action] = path.split("/");
+  const card = mock.cards.find((c) => c.id === id);
+  if (action === "test-charge") {
+    mock.events.unshift({
+      card_name: card.name, amount_usd: -card.monthly_amount,
+      status: card.frozen ? "declined" : "success", date: new Date().toISOString(),
+    });
+  } else {
+    card.frozen = action === "freeze";
+  }
+  return {};
 }
 
-async function apiRequest(path, { method = "GET", body, headers = {} } = {}) {
-  const url = `${API_BASE_URL.replace(/\/+$/, "")}${path}`;
-  const response = await fetch(url, {
+// ---------- backend ----------
+async function api(path, method = "GET", body) {
+  if (USE_MOCK) return mockApi(path, body);
+  let code = sessionStorage.getItem("subguard_code");
+  if (!code) {
+    code = window.prompt("Enter your SubGuard access code") || "";
+    sessionStorage.setItem("subguard_code", code);
+  }
+  const response = await fetch(path, {
     method,
-    headers: { ...getAuthHeaders(), ...headers },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${code}` },
+    body: body ? JSON.stringify(body) : undefined,
   });
-
-  const text = await response.text();
-  let data = null;
-  if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = text;
-    }
-  }
-
+  const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const detail =
-      data && typeof data === "object" && (data.detail || data.message)
-        ? data.detail || data.message
-        : `HTTP ${response.status}`;
-    const err = new Error(detail);
-    err.status = response.status;
-    err.data = data;
-    throw err;
+    if (response.status === 401) sessionStorage.removeItem("subguard_code");
+    throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${response.status}`);
   }
-
   return data;
 }
 
-// Easy-to-rename virtual card action labels
-const CARD_ACTION_LABELS = {
-  freeze: "Freeze Virtual Card",
-  unfreeze: "Unfreeze Virtual Card",
-  close: "Close Card",
-};
-
-// ============================================================
-// INITIAL MOCK DATA
-// ============================================================
-let virtualCards = [
-  {
-    id: "vc_1",
-    name: "Netflix",
-    monthlyAmount: 15.0,
-    last4: "4821",
-    status: "Active",
-  },
-  {
-    id: "vc_2",
-    name: "ChatGPT Plus",
-    monthlyAmount: 20.0,
-    last4: "9043",
-    status: "Active",
-  },
-  {
-    id: "vc_3",
-    name: "Canva Pro",
-    monthlyAmount: 13.0,
-    last4: "3176",
-    status: "Frozen",
-  },
-];
-
-let activityFeed = [
-  {
-    id: "tx_1",
-    message: "Netflix charged $15.00",
-    timestamp: "Today",
-    outcome: "Approved",
-  },
-  {
-    id: "tx_2",
-    message: "ChatGPT Plus charged $20.00",
-    timestamp: "Yesterday",
-    outcome: "Approved",
-  },
-];
-
-// ============================================================
-// DOM ELEMENTS
-// ============================================================
-const modeBadge = document.getElementById("modeBadge");
-const activeCountEl = document.getElementById("activeCount");
-const frozenCountEl = document.getElementById("frozenCount");
-const monthlyTotalEl = document.getElementById("monthlyTotal");
-const totalCardsBadgeEl = document.getElementById("totalCardsBadge");
-const virtualCardsListEl = document.getElementById("virtualCardsList");
-const activityFeedEl = document.getElementById("activityFeed");
-const createCardForm = document.getElementById("createCardForm");
-const subNameInput = document.getElementById("subName");
-const subAmountInput = document.getElementById("subAmount");
-const subPhoneInput = document.getElementById("subPhone");
-const simulateChargeBtn = document.getElementById("simulateChargeBtn");
-const chargeCardSelect = document.getElementById("chargeCardSelect");
-const createCardBtn = createCardForm.querySelector('button[type="submit"]');
-const loadingBannerEl = document.getElementById("loadingBanner");
-const loadingMessageEl = document.getElementById("loadingMessage");
-const errorBannerEl = document.getElementById("errorBanner");
-const errorMessageEl = document.getElementById("errorMessage");
-const dismissErrorBtn = document.getElementById("dismissErrorBtn");
-
-// ============================================================
-// HELPERS
-// ============================================================
-function formatCurrency(amount) {
-  return `$${Number(amount).toFixed(2)}`;
+// ---------- drawing (textContent only, so names can never run as code) ----------
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
 
-function generateLast4() {
-  return Math.floor(1000 + Math.random() * 9000).toString();
-}
+function render() {
+  const frozen = cards.filter((c) => c.frozen).length;
+  $("activeCount").textContent = cards.length - frozen;
+  $("frozenCount").textContent = frozen;
+  $("monthlyTotal").textContent = money(cards.reduce((sum, c) => sum + c.monthly_amount, 0));
+  $("totalCardsBadge").textContent = `${cards.length} virtual card${cards.length === 1 ? "" : "s"}`;
 
-function generateUniqueId(prefix) {
-  if (window.crypto && typeof window.crypto.randomUUID === "function") {
-    return `${prefix}_${window.crypto.randomUUID()}`;
-  }
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-}
+  $("virtualCardsList").replaceChildren(...cards.map((card) => {
+    const item = el("div", `virtual-card-item ${card.frozen ? "frozen" : ""}`);
+    const info = el("div", "card-info");
+    const title = el("div", "card-title-row");
+    title.append(
+      el("span", "card-name", card.name),
+      el("span", `status-badge ${card.frozen ? "status-frozen" : "status-active"}`, card.frozen ? "Frozen" : "Active"),
+    );
+    info.append(title, el("p", "card-meta", `Virtual card ending in •••• ${card.last4}`));
+    const actions = el("div", "card-actions");
+    const button = el("button", `btn ${card.frozen ? "btn-unfreeze" : "btn-freeze"}`,
+      card.frozen ? "Unfreeze Virtual Card" : "Freeze Virtual Card");
+    button.type = "button";
+    button.disabled = busy;
+    button.onclick = () => act(
+      card.frozen ? "Unfreezing..." : "Freezing...",
+      () => api(`/api/cards/${encodeURIComponent(card.id)}/${card.frozen ? "unfreeze" : "freeze"}`, "POST"),
+    );
+    actions.append(el("span", "card-amount", `${money(card.monthly_amount)}/mo`), button);
+    item.append(info, actions);
+    return item;
+  }));
 
-let activeRequests = 0;
-
-function showError(message) {
-  if (!errorBannerEl || !errorMessageEl) return;
-  errorMessageEl.textContent = message || "Something went wrong. Please try again.";
-  errorBannerEl.hidden = false;
-}
-
-function clearError() {
-  if (!errorBannerEl || !errorMessageEl) return;
-  errorMessageEl.textContent = "";
-  errorBannerEl.hidden = true;
-}
-
-function setLoading(isBusy, message = "Working on it...") {
-  activeRequests = Math.max(0, activeRequests + (isBusy ? 1 : -1));
-  const busy = activeRequests > 0;
-
-  if (loadingBannerEl && loadingMessageEl) {
-    loadingMessageEl.textContent = busy ? message : "";
-    loadingBannerEl.hidden = !busy;
-  }
-
-  if (createCardBtn) {
-    createCardBtn.disabled = busy;
-  }
-  if (simulateChargeBtn) {
-    simulateChargeBtn.disabled = busy;
-  }
-
-  const cardActionButtons = virtualCardsListEl.querySelectorAll("button");
-  cardActionButtons.forEach((btn) => {
-    btn.disabled = busy;
-  });
-}
-
-function formatErrorMessage(err, fallback) {
-  if (!err) return fallback;
-  if (err.message === "Failed to fetch") {
-    return `${fallback} Could not reach the backend server at ${API_BASE_URL}.`;
-  }
-  return `${fallback} (${err.message})`;
-}
-
-// ============================================================
-// BACKEND DATA NORMALIZERS & LOADER
-// ============================================================
-function normalizeCard(raw = {}) {
-  const rawStatus = String(raw.status || "active").toLowerCase();
-  let status = "Active";
-  if (rawStatus === "frozen" || rawStatus === "paused" || rawStatus === "inactive") {
-    status = "Frozen";
-  } else if (rawStatus === "closed" || rawStatus === "canceled" || rawStatus === "cancelled") {
-    status = "Closed";
-  }
-
-  const amountValue =
-    raw.monthly_amount ??
-    raw.monthlyAmount ??
-    raw.estimated_monthly_amount ??
-    raw.amount ??
-    (raw.monthly_amount_cents != null ? Number(raw.monthly_amount_cents) / 100 : 0);
-
-  return {
-    id: String(raw.id ?? raw.card_id ?? raw.provider_card_id ?? ""),
-    name: raw.subscription_name || raw.name || raw.label || raw.memo || "Unnamed Card",
-    monthlyAmount: Number(amountValue) || 0,
-    last4: String(raw.last4 ?? raw.last_4 ?? "0000"),
-    status,
-    phone: raw.phone || "",
-    clientRef: raw.client_ref || "",
-  };
-}
-
-function normalizeEvent(raw = {}) {
-  const rawOutcome = String(
-    raw.outcome || raw.status || raw.event_type || raw.type || ""
-  ).toLowerCase();
-  const isDeclined =
-    raw.approved === false ||
-    rawOutcome.includes("declin") ||
-    rawOutcome.includes("block") ||
-    rawOutcome.includes("fail") ||
-    rawOutcome.includes("frozen");
-
-  const outcome = isDeclined ? "Declined" : "Approved";
-
-  const rawTime = raw.timestamp || raw.created_at || raw.event_time;
-  let timestamp = "Just now";
-  if (rawTime) {
-    const parsedDate = new Date(rawTime);
-    timestamp = Number.isNaN(parsedDate.getTime())
-      ? String(rawTime)
-      : parsedDate.toLocaleString([], {
-          month: "short",
-          day: "numeric",
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-  }
-
-  const amountNum =
-    raw.amount != null
-      ? Number(raw.amount)
-      : raw.amount_cents != null
-        ? Number(raw.amount_cents) / 100
-        : null;
-  const amountText =
-    amountNum !== null && !Number.isNaN(amountNum)
-      ? ` ${formatCurrency(amountNum)}`
-      : "";
-
-  const label = raw.subscription_name || raw.merchant_name || raw.card_name || "Card";
-  const fallbackMessage = isDeclined
-    ? `${label} charge${amountText} declined`
-    : `${label} charged${amountText}`;
-
-  return {
-    id: String(raw.id ?? raw.event_id ?? `ev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
-    message: raw.message || raw.description || raw.summary || fallbackMessage,
-    timestamp,
-    outcome,
-  };
-}
-
-async function loadBackendState() {
-  const state = await apiRequest("/api/state");
-
-  const rawCards = Array.isArray(state?.cards) ? state.cards : [];
-  const rawEvents = Array.isArray(state?.events)
-    ? state.events
-    : Array.isArray(state?.webhook_events)
-      ? state.webhook_events
-      : [];
-
-  virtualCards = rawCards.map(normalizeCard);
-  activityFeed = rawEvents.map(normalizeEvent);
-}
-
-// ============================================================
-// RENDER FUNCTIONS
-// ============================================================
-function renderStats() {
-  const activeCards = virtualCards.filter((card) => card.status === "Active");
-  const frozenCards = virtualCards.filter((card) => card.status === "Frozen");
-  const totalMonthly = virtualCards
-    .filter((card) => card.status !== "Closed")
-    .reduce((sum, card) => sum + (Number(card.monthlyAmount) || 0), 0);
-
-  activeCountEl.textContent = activeCards.length;
-  frozenCountEl.textContent = frozenCards.length;
-  monthlyTotalEl.textContent = formatCurrency(totalMonthly);
-  totalCardsBadgeEl.textContent = `${virtualCards.length} virtual card${virtualCards.length === 1 ? "" : "s"}`;
-  if (modeBadge) {
-    modeBadge.textContent = "Mock Data Mode";
-    modeBadge.hidden = !USE_MOCK;
-  }
-}
-
-function renderVirtualCards() {
-  virtualCardsListEl.innerHTML = "";
-
-  virtualCards.forEach((card) => {
-    const isFrozen = card.status === "Frozen";
-    const isClosed = card.status === "Closed";
-    const item = document.createElement("div");
-    item.className = `virtual-card-item ${isFrozen || isClosed ? "frozen" : ""}`;
-
-    item.innerHTML = `
-      <div class="card-info">
-        <div class="card-title-row">
-          <span class="card-name">${card.name}</span>
-          <span class="status-badge ${isFrozen || isClosed ? "status-frozen" : "status-active"}">
-            ${card.status}
-          </span>
-        </div>
-        <p class="card-meta">Virtual card ending in •••• ${card.last4}</p>
-      </div>
-      <div class="card-actions">
-        <span class="card-amount">${formatCurrency(card.monthlyAmount)}/mo</span>
-        ${
-          isClosed
-            ? ""
-            : `
-              <button
-                type="button"
-                class="btn ${isFrozen ? "btn-unfreeze" : "btn-freeze"}"
-                data-action="toggle"
-                data-id="${card.id}"
-              >
-                ${isFrozen ? CARD_ACTION_LABELS.unfreeze : CARD_ACTION_LABELS.freeze}
-              </button>
-              <button
-                type="button"
-                class="btn btn-secondary"
-                data-action="close"
-                data-id="${card.id}"
-              >
-                ${CARD_ACTION_LABELS.close}
-              </button>
-            `
-        }
-      </div>
-    `;
-
-    const toggleBtn = item.querySelector('[data-action="toggle"]');
-    if (toggleBtn) {
-      toggleBtn.addEventListener("click", () => toggleCardStatus(card.id));
-    }
-
-    const closeBtn = item.querySelector('[data-action="close"]');
-    if (closeBtn) {
-      closeBtn.addEventListener("click", () => closeCard(card.id));
-    }
-
-    virtualCardsListEl.appendChild(item);
-  });
-}
-
-function renderActivityFeed() {
-  activityFeedEl.innerHTML = "";
-
-  activityFeed.forEach((entry) => {
-    const isDeclined = entry.outcome === "Declined";
-    const li = document.createElement("li");
-    li.className = `activity-item ${isDeclined ? "declined" : ""}`;
-
-    li.innerHTML = `
-      <div>
-        <p class="activity-text">${entry.message}</p>
-        <p class="activity-time">${entry.timestamp}</p>
-      </div>
-      <span class="activity-tag ${isDeclined ? "tag-declined" : "tag-approved"}">
-        ${entry.outcome}
-      </span>
-    `;
-
-    activityFeedEl.appendChild(li);
-  });
-}
-function renderChargeCardOptions() {
-  const previouslySelected = chargeCardSelect.value;
-  chargeCardSelect.innerHTML = "";
-
-  virtualCards.forEach((card) => {
-    const option = document.createElement("option");
+  const selected = $("chargeCardSelect").value;
+  $("chargeCardSelect").replaceChildren(...cards.map((card) => {
+    const option = el("option", "", `${card.name} (${card.frozen ? "Frozen" : "Active"})`);
     option.value = card.id;
-    option.textContent = `${card.name} (${card.status})`;
-    chargeCardSelect.appendChild(option);
-  });
+    return option;
+  }));
+  if (cards.some((c) => c.id === selected)) $("chargeCardSelect").value = selected;
 
-  const stillExists = virtualCards.some((card) => card.id === previouslySelected);
-  if (stillExists) {
-    chargeCardSelect.value = previouslySelected;
+  $("activityFeed").replaceChildren(...events.map((event) => {
+    const status = String(event.status || "").toLowerCase();
+    const declined = Boolean(event.decline_reason) || /declin|fail/.test(status);
+    const amount = Number(event.amount_usd) || 0;
+    const name = event.card_name || event.description || "Card";
+    // Vibed reports purchases as negative amounts and money added as positive.
+    const text = declined ? `${name} charge of ${money(Math.abs(amount))} declined`
+      : amount > 0 ? `${money(amount)} added to ${name}`
+      : `${name} charged ${money(Math.abs(amount))}`;
+    const item = el("li", `activity-item ${declined ? "declined" : ""}`);
+    const left = el("div");
+    const when = event.date ? new Date(event.date).toLocaleString() : "Just now";
+    left.append(el("p", "activity-text", text), el("p", "activity-time", when));
+    item.append(left, el("span", `activity-tag ${declined ? "tag-declined" : "tag-approved"}`,
+      declined ? "Declined" : amount > 0 ? "Added" : "Approved"));
+    return item;
+  }));
+}
+
+// ---------- actions ----------
+function setBusy(on, message = "") {
+  busy = on;
+  $("loadingMessage").textContent = message;
+  $("loadingBanner").hidden = !on;
+  document.querySelectorAll("button.btn").forEach((b) => (b.disabled = on));
+}
+
+async function load() {
+  const state = await api("/api/state");
+  cards = state.cards;
+  events = state.events;
+}
+
+async function act(message, action) {
+  if (busy) return false;
+  $("errorBanner").hidden = true;
+  setBusy(true, message);
+  let ok = true;
+  try {
+    await action();
+    await load();
+  } catch (error) {
+    ok = false;
+    $("errorMessage").textContent = error.message;
+    $("errorBanner").hidden = false;
   }
+  setBusy(false);
+  render();
+  return ok;
 }
 
-function renderAll() {
-  renderStats();
-  renderVirtualCards();
-  renderChargeCardOptions();
-  renderActivityFeed();
-}
-
-// ============================================================
-// ACTIONS (MOCK vs. FUTURE API)
-// ============================================================
-async function toggleCardStatus(cardId) {
-  const card = virtualCards.find((c) => c.id === cardId);
-  if (!card || card.status === "Closed") return;
-
-  const action = card.status === "Active" ? "freeze" : "unfreeze";
-
-  if (!USE_MOCK) {
-    clearError();
-    setLoading(true, `${action === "freeze" ? "Freezing" : "Unfreezing"} ${card.name}...`);
-    try {
-      await apiRequest(`/api/cards/${encodeURIComponent(cardId)}/${action}`, {
-        method: "POST",
-      });
-      await loadBackendState();
-      renderAll();
-    } catch (err) {
-      console.error(`Failed to ${action} virtual card:`, err);
-      showError(formatErrorMessage(err, `Failed to ${action} ${card.name}.`));
-    } finally {
-      setLoading(false);
-    }
-    return;
-  }
-
-  card.status = card.status === "Active" ? "Frozen" : "Active";
-  renderAll();
-}
-
-async function closeCard(cardId) {
-  const card = virtualCards.find((c) => c.id === cardId);
-  if (!card || card.status === "Closed") return;
-
-  const confirmed = window.confirm(`Close virtual card for ${card.name}? This cannot be undone.`);
-  if (!confirmed) return;
-
-  if (!USE_MOCK) {
-    clearError();
-    setLoading(true, `Closing ${card.name}...`);
-    try {
-      await apiRequest(`/api/cards/${encodeURIComponent(cardId)}/close`, {
-        method: "POST",
-      });
-      await loadBackendState();
-      renderAll();
-    } catch (err) {
-      console.error("Failed to close virtual card:", err);
-      showError(formatErrorMessage(err, `Failed to close ${card.name}.`));
-    } finally {
-      setLoading(false);
-    }
-    return;
-  }
-
-  card.status = "Closed";
-  renderAll();
-}
-
-async function handleCreateVirtualCard(event) {
+let createKey = null; // reused if a create has to be retried, so no second card is made
+$("createCardForm").addEventListener("submit", async (event) => {
   event.preventDefault();
-
-  const name = subNameInput.value.trim();
-  const amount = parseFloat(subAmountInput.value);
-  const phone = subPhoneInput ? subPhoneInput.value.trim() : "";
-
-  if (!name || isNaN(amount) || amount <= 0) {
-    showError("Please enter a subscription name and an amount greater than $0.00.");
-    return;
-  }
-
-  clearError();
-
-  if (!USE_MOCK) {
-    const payload = {
-      subscription_name: name,
-      client_ref: generateUniqueId("sub"),
-      idempotency_key: generateUniqueId("idem"),
-    };
-
-    if (phone) {
-      payload.phone = phone;
-    }
-
-    setLoading(true, `Creating virtual card for ${name}...`);
-    try {
-      await apiRequest("/api/cards", {
-        method: "POST",
-        body: payload,
-      });
-      await loadBackendState();
-      createCardForm.reset();
-      renderAll();
-    } catch (err) {
-      console.error("Failed to create virtual card:", err);
-      showError(formatErrorMessage(err, "Failed to create virtual card."));
-    } finally {
-      setLoading(false);
-    }
-    return;
-  }
-
-  const newCard = {
-    id: `vc_${Date.now()}`,
-    name,
-    monthlyAmount: amount,
-    last4: generateLast4(),
-    status: "Active",
-    phone,
+  createKey ||= crypto.randomUUID();
+  const body = {
+    subscription_name: $("subName").value.trim(),
+    monthly_amount: Number($("subAmount").value),
+    idempotency_key: createKey,
   };
-
-  virtualCards.unshift(newCard);
-  createCardForm.reset();
-  renderAll();
-}
-
-async function handleSimulateTestCharge() {
-  if (virtualCards.length === 0) return;
-
-  const selectedCard =
-    virtualCards.find((card) => card.id === chargeCardSelect.value) || virtualCards[0];
-  if (!selectedCard) return;
-
-  clearError();
-
-  if (!USE_MOCK) {
-    const chargeAmount =
-      Number(selectedCard.monthlyAmount) > 0
-        ? Number(selectedCard.monthlyAmount)
-        : 10;
-
-    setLoading(true, `Simulating test charge on ${selectedCard.name}...`);
-    try {
-      await apiRequest(
-        `/api/sandbox/cards/${encodeURIComponent(selectedCard.id)}/transactions`,
-        {
-          method: "POST",
-          body: {
-            amount: chargeAmount,
-            merchant_name: selectedCard.name,
-          },
-        }
-      );
-      await loadBackendState();
-      renderAll();
-    } catch (err) {
-      console.error("Failed to simulate test charge:", err);
-      showError(formatErrorMessage(err, "Failed to simulate test charge."));
-    } finally {
-      setLoading(false);
-    }
-    return;
+  if (await act("Creating your card...", () => api("/api/cards", "POST", body))) {
+    createKey = null;
+    $("createCardForm").reset();
   }
+});
+$("createCardForm").addEventListener("input", () => (createKey = null));
 
-  const isFrozen = selectedCard.status === "Frozen";
-  const isClosed = selectedCard.status === "Closed";
-  const isBlocked = isFrozen || isClosed;
-  const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+$("simulateChargeBtn").addEventListener("click", () => {
+  const id = $("chargeCardSelect").value;
+  if (id) act("Sending a test charge...", () => api(`/api/cards/${encodeURIComponent(id)}/test-charge`, "POST"));
+});
 
-  let message = `${selectedCard.name} charged ${formatCurrency(selectedCard.monthlyAmount)}`;
-  if (isClosed) {
-    message = `${selectedCard.name} charge of ${formatCurrency(selectedCard.monthlyAmount)} blocked (virtual card closed)`;
-  } else if (isFrozen) {
-    message = `${selectedCard.name} charge of ${formatCurrency(selectedCard.monthlyAmount)} blocked (virtual card frozen)`;
-  }
+$("dismissErrorBtn").addEventListener("click", () => ($("errorBanner").hidden = true));
 
-  const newTransaction = {
-    id: `tx_${Date.now()}`,
-    message,
-    timestamp: `Just now (${now})`,
-    outcome: isBlocked ? "Declined" : "Approved",
-  };
-
-  activityFeed.unshift(newTransaction);
-  renderActivityFeed();
-}
-
-// ============================================================
-// INIT
-// ============================================================
-createCardForm.addEventListener("submit", handleCreateVirtualCard);
-simulateChargeBtn.addEventListener("click", handleSimulateTestCharge);
-
-if (dismissErrorBtn) {
-  dismissErrorBtn.addEventListener("click", clearError);
-}
-
-async function initApp() {
-  if (modeBadge) {
-    modeBadge.hidden = !USE_MOCK;
-  }
-
-  if (!USE_MOCK) {
-    virtualCards = [];
-    activityFeed = [];
-    clearError();
-    setLoading(true, "Loading virtual cards and activity...");
-    try {
-      await loadBackendState();
-    } catch (err) {
-      console.error("Failed to load backend state:", err);
-      showError(formatErrorMessage(err, "Failed to load data from backend."));
-    } finally {
-      setLoading(false);
-    }
-  }
-  renderAll();
-}
-
-initApp();
+$("modeBadge").hidden = !USE_MOCK;
+render();
+act("Loading your cards...", async () => {});
