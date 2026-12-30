@@ -567,3 +567,13 @@ button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
+/* Keep everything inside narrow phone screens */
+.main-grid, .content-grid, .summary-grid { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) {
+  .summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .content-grid { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+}
+.content-grid > *, .activity-controls { min-width: 0; }
+.activity-controls { flex-wrap: wrap; }
+.charge-select { min-width: 0; max-width: 100%; }
+.card-name, .activity-text { overflow-wrap: anywhere; }
