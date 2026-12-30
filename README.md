@@ -3,6 +3,11 @@
 One virtual card per subscription. Freeze the card and the next charge is declined.
 Built on the Vibed Cards API. **Sandbox only: no real money.**
 
+## Pay with Solana
+
+Each card has a **Pay with Solana** button. It creates a Vibed USDC checkout to top up that card.
+In the sandbox, **Simulate payment** completes it without real funds.
+
 ## Run it
 
     pip install -r backend/requirements.txt
