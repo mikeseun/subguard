@@ -94,3 +94,16 @@ footer{color:var(--mute);font-size:.85rem;text-align:center;padding:32px 0}
 @keyframes stamp{0%{opacity:0;transform:scale(2.2) rotate(-8deg)}15%,80%{opacity:1;transform:scale(1) rotate(-8deg)}100%{opacity:0;transform:rotate(-8deg)}}
 @keyframes turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.stamp{opacity:1}}
+
+/* layout refinements */
+h1{font-size:clamp(2.2rem,5vw,3.4rem);max-width:16ch;text-wrap:balance}
+.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 12px;max-width:560px}
+.stats .saved dd{color:var(--mint)}
+.showcase{display:none}
+.row{flex-wrap:wrap;gap:6px}
+.trial{font-size:.8rem;color:#3a2fd0;background:#ecebff;border-radius:99px;padding:3px 10px}
+.actions .btn:nth-child(3){grid-column:1/-1}
+.check{display:flex;gap:10px;align-items:center;font-weight:500;cursor:pointer}
+.check input{width:18px;height:18px;flex:none;accent-color:#0b8f6a}
+@media(min-width:600px){.stats{grid-template-columns:repeat(4,auto)}}
+@media(min-width:860px){.showcase{display:block}.hero-grid{grid-template-columns:1.5fr .7fr}}

@@ -1,9 +1,10 @@
-// Served by the backend: real Vibed sandbox. Opened as a file, on GitHub Pages
-// or with ?mock: made-up data.
+// Visitors see made-up demo data. Add ?live to the address to use the access code.
+const params = new URLSearchParams(location.search);
 const USE_MOCK =
   location.protocol === "file:" ||
   location.hostname.endsWith("github.io") ||
-  new URLSearchParams(location.search).has("mock");
+  params.has("mock") ||
+  (!params.has("live") && !sessionStorage.getItem("subguard_code"));
 
 const $ = (id) => document.getElementById(id);
 const money = (n) => `$${Number(n).toFixed(2)}`;
@@ -12,9 +13,15 @@ let events = [];
 let busy = false;
 
 // ---------- made-up data for the mock demo ----------
+const sample = (id, name, price, last4, frozen, free_trial = false) =>
+  ({ id, name, monthly_amount: price, last4, frozen, free_trial });
 const mock = {
-  cards: [{ id: "vc_1", name: "Netflix", monthly_amount: 15, last4: "4821", frozen: false }],
-  events: [],
+  cards: [
+    sample("vc_1", "Netflix", 15, "4821", false),
+    sample("vc_2", "Canva trial", 13, "7310", false, true),
+    sample("vc_3", "Old gym app", 20, "0964", true),
+  ],
+  events: [{ id: "tx_0", card_name: "Old gym app", amount_usd: -20, status: "declined", date: new Date().toISOString() }],
 };
 
 function mockApi(path, body) {
@@ -22,19 +29,27 @@ function mockApi(path, body) {
   if (path === "/api/cards") {
     mock.cards.unshift({
       id: `vc_${Date.now()}`, name: body.subscription_name, monthly_amount: body.monthly_amount,
-      last4: String(Math.floor(1000 + Math.random() * 9000)), frozen: false,
+      last4: String(Math.floor(1000 + Math.random() * 9000)), frozen: false, free_trial: body.free_trial,
     });
     return {};
   }
-  if (path.startsWith("/api/payments/")) return {};
+  if (path.startsWith("/api/payments/")) {
+    const paid = mock.cards.find((c) => path.includes(`pay_demo_${c.id}/`));
+    if (paid) mock.events.unshift({
+      id: `tx_${Date.now()}`, card_name: paid.name, amount_usd: Math.max(paid.monthly_amount, 5),
+      status: "success", date: new Date().toISOString(),
+    });
+    return {};
+  }
   const [, , , id, action] = path.split("/");
   const card = mock.cards.find((c) => c.id === id);
-  if (action === "pay-solana") return { id: "pay_demo", pay_amount: Math.max(card.monthly_amount, 10) };
+  if (action === "pay-solana") return { id: `pay_demo_${card.id}`, pay_amount: Math.max(card.monthly_amount, 5) };
   if (action === "test-charge") {
     mock.events.unshift({
       id: `tx_${Date.now()}`, card_name: card.name, amount_usd: -card.monthly_amount,
       status: card.frozen ? "declined" : "success", date: new Date().toISOString(),
     });
+    if (card.free_trial) card.frozen = true;
   } else {
     card.frozen = action === "freeze";
   }
@@ -104,6 +119,7 @@ function drawCard(card) {
 
   const row = el("div", "row");
   row.append(el("span", "", `${money(card.monthly_amount)} a month`));
+  if (card.free_trial) row.append(el("span", "trial", "Free trial: freezes after 1 charge"));
   const actions = el("div", "actions");
   actions.append(
     button(card.frozen ? "Unfreeze" : "Freeze", card.frozen ? "primary" : "freeze", () =>
@@ -120,7 +136,9 @@ function render() {
   const frozen = cards.filter((c) => c.frozen).length;
   $("activeCount").textContent = cards.length - frozen;
   $("frozenCount").textContent = frozen;
-  countTo($("monthlyTotal"), cards.reduce((sum, c) => sum + c.monthly_amount, 0));
+  const total = (isFrozen) => cards.filter((c) => c.frozen === isFrozen).reduce((sum, c) => sum + c.monthly_amount, 0);
+  countTo($("monthlyTotal"), total(false));
+  countTo($("blockedTotal"), total(true));
   $("totalCardsBadge").textContent = `${cards.length} virtual card${cards.length === 1 ? "" : "s"}`;
   $("virtualCardsList").replaceChildren(...(cards.length
     ? cards.map(drawCard)
@@ -144,15 +162,15 @@ function render() {
   }) : [el("li", "muted", "Charges will show up here.")]));
 }
 
-let shownTotal = 0;
+const shown = new Map(); // element -> value it is heading to
 function countTo(node, target) {
-  const from = shownTotal;
-  shownTotal = target;
+  const from = shown.get(node) || 0;
+  shown.set(node, target);
   const start = performance.now();
   const step = (now) => {
     const p = Math.max(0, Math.min(1, (now - start) / 600));
     node.textContent = money(from + (target - from) * p);
-    if (p < 1 && shownTotal === target) requestAnimationFrame(step);
+    if (p < 1 && shown.get(node) === target) requestAnimationFrame(step);
   };
   step(start);
 }
@@ -243,6 +261,7 @@ $("createCardForm").addEventListener("submit", async (event) => {
   const body = {
     subscription_name: $("subName").value.trim(),
     monthly_amount: Number($("subAmount").value),
+    free_trial: $("subTrial").checked,
     idempotency_key: createKey,
   };
   if (await act("Creating your card...", () => api("/api/cards", "POST", body))) {
