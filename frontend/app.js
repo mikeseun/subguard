@@ -208,6 +208,8 @@ async function paySolana(card) {
     link.target = "_blank";
     link.rel = "noopener";
     panel.append(link);
+  } else if (!USE_MOCK) {
+    panel.append(el("p", "", "Vibed sent no checkout link for this test payment."));
   }
   panel.append(
     button("Simulate payment", "primary", async () => {
