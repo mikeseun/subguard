@@ -1,14 +1,19 @@
+"""SubGuard backend: one Vibed virtual card per subscription (sandbox only).
+
+The card list is read from Vibed every time, so nothing is lost on a restart.
+"""
 import hashlib
 import hmac
-import json
 import os
-from datetime import datetime, timezone
+import re
+import uuid
+from pathlib import Path
 from typing import Any
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 load_dotenv()
@@ -16,219 +21,141 @@ load_dotenv()
 VIBED_API_BASE = os.getenv("VIBED_API_BASE", "https://vibed.cards/api/v1").rstrip("/")
 VIBED_API_KEY = os.getenv("VIBED_API_KEY", "")
 VIBED_WEBHOOK_SECRET = os.getenv("VIBED_WEBHOOK_SECRET", "")
+APP_ACCESS_TOKEN = os.getenv("APP_ACCESS_TOKEN", "")
+REF = "subguard_"  # client_ref is "subguard_<monthly cents>"
 
 app = FastAPI(title="SubGuard Backend")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-CARDS: dict[str, dict[str, Any]] = {}
-WEBHOOK_EVENTS: list[dict[str, Any]] = []
 
 
 class CreateCardRequest(BaseModel):
     subscription_name: str
-    client_ref: str = "subguard-user-1"
+    monthly_amount: float
     idempotency_key: str
-    phone: str | None = None
-    extra_body: dict[str, Any] = {}
 
 
-class SimulateTxRequest(BaseModel):
-    amount_usd: float = 12.5
-    merchant: str = "NETFLIX"
-    outcome: str = "approved"
+def require_token(authorization: str | None = Header(default=None)) -> None:
+    if not APP_ACCESS_TOKEN:
+        raise HTTPException(503, "APP_ACCESS_TOKEN is not set on the server")
+    given = (authorization or "").removeprefix("Bearer ")
+    if not hmac.compare_digest(given.encode(), APP_ACCESS_TOKEN.encode()):
+        raise HTTPException(401, "Wrong access code")
 
 
-def _headers() -> dict[str, str]:
-    if not VIBED_API_KEY:
-        raise HTTPException(status_code=500, detail="VIBED_API_KEY is not set in .env")
-    return {
-        "Authorization": f"Bearer {VIBED_API_KEY}",
-        "Content-Type": "application/json",
-    }
+async def vibed(method: str, path: str, body: dict | None = None, key: str | None = None) -> dict[str, Any]:
+    if not VIBED_API_KEY.startswith("vbd_test_"):
+        raise HTTPException(500, "Set VIBED_API_KEY to a vbd_test_ key")
+    headers = {"Authorization": f"Bearer {VIBED_API_KEY}"}
+    if method == "POST":
+        headers["Idempotency-Key"] = key or str(uuid.uuid4())
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.request(method, f"{VIBED_API_BASE}{path}", headers=headers,
+                                        json=(body or {}) if method == "POST" else None)
+        data = resp.json() if resp.content else {}
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Could not get an answer from Vibed")
+    if resp.status_code >= 400:
+        error = data.get("error") if isinstance(data, dict) else None
+        message = error.get("message") or error.get("code") if isinstance(error, dict) else error
+        raise HTTPException(resp.status_code if resp.status_code != 401 else 502,
+                            f"Vibed: {message or resp.status_code}")
+    return data
 
 
-def _extract_card(payload: dict[str, Any]) -> dict[str, Any]:
-    if isinstance(payload.get("card"), dict):
-        return payload["card"]
-    return payload
+def safe_id(card_id: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", card_id):
+        raise HTTPException(400, "Bad card id")
+    return card_id
 
 
-def verify_signature(raw_body: bytes, signature: str | None) -> bool:
-    if not VIBED_WEBHOOK_SECRET or not signature:
-        return False
-    expected = hmac.new(
-        VIBED_WEBHOOK_SECRET.encode("utf-8"),
-        raw_body,
-        hashlib.sha256,
-    ).hexdigest()
-    cleaned_sig = signature.strip()
-    if cleaned_sig.startswith("sha256="):
-        cleaned_sig = cleaned_sig.split("=", 1)[1]
-    return hmac.compare_digest(expected, cleaned_sig)
+async def get_card(card_id: str) -> dict[str, Any]:
+    data = await vibed("GET", f"/cards/{safe_id(card_id)}")
+    return data.get("card", data)
+
+
+def is_frozen(card: dict[str, Any]) -> bool:
+    return bool(card.get("frozen")) or card.get("status") == "frozen"
 
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {
-        "ok": True,
-        "webhook_secret_configured": bool(VIBED_WEBHOOK_SECRET),
-        "cards_count": len(CARDS),
-        "events_count": len(WEBHOOK_EVENTS),
-    }
+    return {"ok": True}
 
 
-@app.get("/api/state")
-def get_state() -> dict[str, Any]:
-    return {
-        "cards": list(CARDS.values()),
-        "events": WEBHOOK_EVENTS,
-    }
+@app.get("/api/state", dependencies=[Depends(require_token)])
+async def state() -> dict[str, Any]:
+    listed = (await vibed("GET", "/cards")).get("data", [])
+    cards, events = [], []
+    for item in listed:
+        ref = str(item.get("client_ref") or "")
+        if not ref.startswith(REF):
+            continue
+        card = {**item, **await get_card(item["id"])}
+        name = card.get("name") or "Subscription"
+        cents = ref[len(REF):]
+        cards.append({
+            "id": card["id"], "name": name, "last4": card.get("last4") or "----",
+            "monthly_amount": int(cents) / 100 if cents.isdigit() else 0,
+            "frozen": is_frozen(card), "balance_usd": card.get("balance_usd"),
+        })
+        txs = await vibed("GET", f"/cards/{safe_id(card['id'])}/transactions")
+        for tx in txs.get("data", []):
+            events.append({**tx, "card_name": name})
+    events.sort(key=lambda e: str(e.get("date") or ""), reverse=True)
+    return {"cards": cards, "events": events[:30]}
 
 
-@app.post("/api/cards")
+@app.post("/api/cards", dependencies=[Depends(require_token)])
 async def create_card(req: CreateCardRequest) -> dict[str, Any]:
-    body: dict[str, Any] = {
-        "client_ref": req.client_ref,
-        "idempotency_key": req.idempotency_key,
-        **req.extra_body,
-    }
-    if req.phone:
-        body["phone"] = req.phone
-
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(f"{VIBED_API_BASE}/cards", headers=_headers(), json=body)
-
-    if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text)
-
-    data = resp.json()
-    card_obj = _extract_card(data)
-    card_id = card_obj.get("id")
+    name = req.subscription_name.strip()[:50]
+    if not name or not 0 < req.monthly_amount <= 500:
+        raise HTTPException(400, "Enter a name and an amount between $0.01 and $500")
+    # "online" cards need no phone number and have no switch-on wait.
+    data = await vibed("POST", "/cards", {
+        "type": "online", "name": name,
+        "client_ref": f"{REF}{round(req.monthly_amount * 100)}",
+    }, key=req.idempotency_key)
+    card_id = data.get("card", data).get("id")
     if not card_id:
-        raise HTTPException(status_code=502, detail=f"Missing card.id in Vibed response: {data}")
-
-    record = {
-        "id": card_id,
-        "status": card_obj.get("status", "created"),
-        "last4": card_obj.get("last4"),
-        "frozen": bool(card_obj.get("frozen", False)),
-        "subscription_name": req.subscription_name,
-        "client_ref": req.client_ref,
-        "vibed": card_obj,
-    }
-    CARDS[card_id] = record
-    return record
+        raise HTTPException(502, "Vibed is still making the card. Refresh in a minute.")
+    # Load enough for one month (online cards: at least $5).
+    await vibed("POST", f"/cards/{safe_id(card_id)}/topup",
+                {"amount": max(round(req.monthly_amount, 2), 10)}, key=f"{req.idempotency_key}-topup")
+    return {"id": card_id}
 
 
-async def _card_action(card_id: str, action: str) -> dict[str, Any]:
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(f"{VIBED_API_BASE}/cards/{card_id}/{action}", headers=_headers())
-
-    if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text)
-
-    data = resp.json()
-    card_obj = _extract_card(data)
-    existing = CARDS.get(card_id, {"id": card_id, "subscription_name": "Unknown", "client_ref": ""})
-    existing["status"] = card_obj.get("status", existing.get("status", action))
-    existing["frozen"] = bool(card_obj.get("frozen", action == "freeze"))
-    existing["last4"] = card_obj.get("last4", existing.get("last4"))
-    existing["vibed"] = card_obj
-    CARDS[card_id] = existing
-    return existing
+@app.post("/api/cards/{card_id}/freeze", dependencies=[Depends(require_token)])
+async def freeze(card_id: str) -> dict[str, Any]:
+    return await vibed("POST", f"/cards/{safe_id(card_id)}/freeze")
 
 
-@app.post("/api/cards/{card_id}/freeze")
-async def freeze_card(card_id: str) -> dict[str, Any]:
-    return await _card_action(card_id, "freeze")
+@app.post("/api/cards/{card_id}/unfreeze", dependencies=[Depends(require_token)])
+async def unfreeze(card_id: str) -> dict[str, Any]:
+    return await vibed("POST", f"/cards/{safe_id(card_id)}/unfreeze")
 
 
-@app.post("/api/cards/{card_id}/unfreeze")
-async def unfreeze_card(card_id: str) -> dict[str, Any]:
-    return await _card_action(card_id, "unfreeze")
-
-
-@app.post("/api/cards/{card_id}/close")
-async def close_card(card_id: str) -> dict[str, Any]:
-    return await _card_action(card_id, "close")
-
-
-@app.post("/api/sandbox/cards/{card_id}/activate")
-async def sandbox_activate_card(card_id: str) -> dict[str, Any]:
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            f"{VIBED_API_BASE}/sandbox/cards/{card_id}/activate",
-            headers=_headers(),
-        )
-    if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text)
-
-    data = resp.json()
-    card_obj = _extract_card(data)
-    if card_id in CARDS:
-        CARDS[card_id]["status"] = card_obj.get("status", "active")
-        CARDS[card_id]["frozen"] = bool(card_obj.get("frozen", False))
-        CARDS[card_id]["last4"] = card_obj.get("last4", CARDS[card_id].get("last4"))
-        CARDS[card_id]["vibed"] = card_obj
-    return data
-
-
-@app.post("/api/sandbox/cards/{card_id}/transactions")
-async def sandbox_simulate_tx(card_id: str, req: SimulateTxRequest) -> dict[str, Any]:
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(
-            f"{VIBED_API_BASE}/sandbox/cards/{card_id}/transactions",
-            headers=_headers(),
-            json=req.model_dump(),
-        )
-    if resp.status_code >= 400:
-        raise HTTPException(status_code=resp.status_code, detail=resp.text)
-
-    data = resp.json()
-    WEBHOOK_EVENTS.insert(
-        0,
-        {
-            "source": "sandbox_simulation",
-            "card_id": card_id,
-            "merchant": req.merchant,
-            "amount_usd": req.amount_usd,
-            "outcome": req.outcome,
-            "received_at": datetime.now(timezone.utc).isoformat(),
-            "payload": data,
-        },
-    )
-    return data
+@app.post("/api/cards/{card_id}/test-charge", dependencies=[Depends(require_token)])
+async def test_charge(card_id: str) -> dict[str, Any]:
+    card = {**await get_card(card_id)}
+    ref = str(card.get("client_ref") or "")
+    cents = ref.removeprefix(REF)
+    amount = int(cents) / 100 if ref.startswith(REF) and cents.isdigit() else 10
+    # The sandbox takes the outcome from the caller: a frozen card is sent as declined.
+    return await vibed("POST", f"/sandbox/cards/{safe_id(card_id)}/transactions", {
+        "amount_usd": amount, "merchant": (card.get("name") or "TEST").upper(),
+        "outcome": "declined" if is_frozen(card) else "approved",
+    })
 
 
 @app.post("/webhooks/vibed")
-async def vibed_webhook(
-    request: Request,
-    x_vibed_signature: str | None = Header(default=None),
-) -> dict[str, Any]:
-    raw_body = await request.body()
+async def webhook(request: Request, x_vibed_signature: str | None = Header(default=None)) -> dict[str, Any]:
+    if not VIBED_WEBHOOK_SECRET:
+        raise HTTPException(503, "Webhook secret is not set")
+    expected = hmac.new(VIBED_WEBHOOK_SECRET.encode(), await request.body(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected.encode(), (x_vibed_signature or "").strip().encode()):
+        raise HTTPException(401, "Invalid webhook signature")
+    return {"received": True}  # the page reads transactions straight from Vibed
 
-    if VIBED_WEBHOOK_SECRET and not verify_signature(raw_body, x_vibed_signature):
-        raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
-    try:
-        payload = json.loads(raw_body.decode("utf-8"))
-    except json.JSONDecodeError:
-        payload = {"raw": raw_body.decode("utf-8", errors="replace")}
-
-    WEBHOOK_EVENTS.insert(
-        0,
-        {
-            "source": "vibed_webhook",
-            "verified": bool(VIBED_WEBHOOK_SECRET),
-            "received_at": datetime.now(timezone.utc).isoformat(),
-            "payload": payload,
-        },
-    )
-    return {"received": True}
+FRONTEND = Path(__file__).resolve().parent.parent / "frontend"
+app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")
