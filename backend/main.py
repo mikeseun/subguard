@@ -191,7 +191,13 @@ async def pay_solana(card_id: str) -> dict[str, Any]:
         "amount_usd": max(info[0] / 100, 5), "client_ref": card["client_ref"],
     })
     payment = data.get("payment", data)
-    return {k: payment.get(k) for k in ("id", "pay_amount", "checkout_url")}
+    url = str(payment.get("checkout_url") or "")
+    if url.startswith("/"):  # a path on Vibed's own site
+        url = f"https://vibed.cards{url}"
+    if not url.startswith("https://"):
+        # Field names only, so no payment details end up in the log.
+        print("No checkout link from Vibed. Fields received:", sorted(payment), flush=True)
+    return {"id": payment.get("id"), "pay_amount": payment.get("pay_amount"), "checkout_url": url}
 
 
 @app.post("/api/payments/{payment_id}/simulate", dependencies=[Depends(require_token)])
