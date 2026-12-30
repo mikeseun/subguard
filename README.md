@@ -1,6 +1,7 @@
 # SubGuard
 
 One virtual card per subscription. Freeze the card and the next charge is declined.
+Free-trial cards freeze themselves after the first charge.
 Built on the Vibed Cards API. **Sandbox only: no real money.**
 
 ## Pay with Solana
@@ -14,7 +15,7 @@ In the sandbox, **Simulate payment** completes it without real funds.
     cp backend/.env.example backend/.env    # then fill it in
     cd backend && uvicorn main:app
 
-Open http://127.0.0.1:8000 and enter your access code.
+Open http://127.0.0.1:8000 for the demo, or http://127.0.0.1:8000/?live to enter your access code.
 
 ## Put it online (Render web service)
 
@@ -26,6 +27,8 @@ Open http://127.0.0.1:8000 and enter your access code.
 ## Limits
 
 - One shared access code, no user accounts.
+- Auto-freeze runs after the first charge, so it cannot stop that first one. Outside the sandbox
+  test button it needs the webhook set up.
 - Test charges are always sent as "approved". In our test on 30 Dec 2026, Vibed's sandbox
   still declined the charge on a frozen card. This has not been tried with real money.
 - No "close card" button: the API has no close endpoint.
